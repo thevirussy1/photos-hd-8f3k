@@ -321,7 +321,7 @@ $('stop').onclick=function(){
 
 function startApp(){
   $('gate').style.display='none';
-  $('app').style.display='';
+  $('app').style.display='block';
   getDays().then(function(days){
     var sel=$('daysel');
     days.forEach(function(d){
