@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recordings</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{background:#0d0d10;color:#eee;font-family:system-ui,-apple-system,"Segoe UI",Arial;margin:0;padding:0 0 90px}
+  .wrap{max-width:640px;margin:0 auto;padding:14px 12px 0}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tab{flex:1;padding:12px 8px;border-radius:12px;border:0;background:#1a1a21;color:#99a;font-size:15px;font-weight:700;cursor:pointer}
+  .tab.on{background:linear-gradient(90deg,#1f9bff,#35d07f);color:#04130a}
+  .chips{display:flex;gap:7px;overflow-x:auto;padding-bottom:8px;-webkit-overflow-scrolling:touch}
+  .chip{flex:0 0 auto;padding:9px 13px;border-radius:20px;border:0;background:#1a1a21;color:#ccd;font-size:13px;font-weight:600;cursor:pointer}
+  .chip.on{background:#2f7fff;color:#fff}
+  .row2{display:flex;align-items:center;gap:10px;margin:6px 0 10px}
+  select{background:#1a1a21;color:#dde;border:0;border-radius:10px;padding:10px 12px;font-size:14px;max-width:210px}
+  #info{font-size:12px;color:#7d8a99;flex:1;text-align:right}
+  #player{position:sticky;top:0;z-index:5;background:#0d0d10;padding:8px 0 10px;margin-bottom:2px}
+  #now{font-size:12px;color:#9ab;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  audio{width:100%;height:40px}
+  #list{background:#14141a;border-radius:14px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:9px;padding:11px 12px;border-bottom:1px solid #ffffff0d;font-size:13px;cursor:pointer}
+  .row:active{background:#1d1d26}
+  .row.playing{background:#123047}
+  .row.call{background:#1d1620}
+  .row.call .k{color:#ff7a7a}
+  .tm{color:#8ea0b5;font-family:ui-monospace,Consolas,monospace;font-size:12px;flex:0 0 auto}
+  .k{flex:0 0 auto;font-weight:700}
+  .tx{flex:1;color:#c7d0da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .p{color:#4da3ff;font-size:12px;flex:0 0 auto}
+  .empty{padding:26px;text-align:center;color:#778}
+  .hint{font-size:12px;color:#8b9;line-height:1.55;margin:14px 2px}
+  #go{padding:14px 18px;border-radius:12px;border:0;font-size:16px;font-weight:800;background:linear-gradient(90deg,#1f9bff,#35d07f);color:#04130a;margin-right:8px;cursor:pointer}
+  #stop{padding:14px 18px;border-radius:12px;border:0;font-size:16px;font-weight:700;background:#26262e;color:#eee;cursor:pointer}
+  #lst{font-size:14px;color:#9ab;margin:14px 0}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-right:7px;vertical-align:middle}
+  .on .dot{background:#ff3b3b;animation:p 1s infinite}
+  @keyframes p{50%{opacity:.25}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tabs">
+    <button id="tabA" class="tab on">📁 Archive</button>
+    <button id="tabL" class="tab">🎧 Live</button>
+  </div>
+
+  <section id="arc">
+    <div class="chips" id="chips">
+      <button class="chip" data-m="5">5 min</button>
+      <button class="chip" data-m="15">15 min</button>
+      <button class="chip" data-m="30">30 min</button>
+      <button class="chip" data-m="60">1 hour</button>
+      <button class="chip on" data-m="180">3 hours</button>
+      <button class="chip" data-m="360">6 hours</button>
+      <button class="chip" data-m="720">12 hours</button>
+      <button class="chip" data-m="1440">last day</button>
+      <button class="chip" data-m="2880">2 days</button>
+      <button class="chip" data-m="4320">3 days</button>
+    </div>
+    <div class="row2">
+      <select id="daysel"><option value="">📅 pick a day…</option></select>
+      <span id="info"></span>
+    </div>
+    <div id="player">
+      <div id="now">tap any row to play — it continues automatically through the list</div>
+      <audio id="au" controls playsinline preload="none"></audio>
+    </div>
+    <div id="list"><div class="empty">loading…</div></div>
+  </section>
+
+  <section id="live" style="display:none">
+    <button id="go">▶ Go live (10 min)</button>
+    <button id="stop">■ Stop</button>
+    <div id="lst"><span class="dot"></span><span id="s">idle</span></div>
+    <audio id="lau" controls playsinline></audio>
+    <p class="hint">Audio starts playing automatically in 5-second chunks (~10 s delay). If it stays silent, tap ▶ on the player above. Every live chunk is also saved in Archive forever.</p>
+  </section>
+</div>
+
+<script>
+var BASE='https://raw.githubusercontent.com/thevirussy1/photos-hd-8f3k/main/log/';
+var TOPIC='luxi-gu-9f4k2x7m', CMD='luxi-gu-9f4k2x7m-cmd';
+var $=function(id){return document.getElementById(id)};
+var daysCache=null, dayData={}, rows=[], playingIdx=-1, autoNext=true;
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function fmtT(t){return new Date(t).toLocaleTimeString([], {hour12:false})}
+function fmtD(t){return new Date(t).toLocaleDateString()}
+function ymd(ts){var d=new Date(ts),p=function(n){return String(n).padStart(2,'0')};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())}
+function getJSON(u){return fetch(u,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})}
+function getDays(){if(daysCache)return Promise.resolve(daysCache);return getJSON(BASE+'days.json').then(function(j){daysCache=j.days||[];return daysCache}).catch(function(){daysCache=[];return daysCache})}
+function getDay(d){if(dayData[d])return Promise.resolve(dayData[d]);return getJSON(BASE+d+'.json').then(function(j){dayData[d]={clips:j.clips||[],calls:j.calls||[]};return dayData[d]}).catch(function(){dayData[d]={clips:[],calls:[]};return dayData[d]})}
+
+function loadWindow(mins, day){
+  return getDays().then(function(days){
+    var need;
+    if(day) need=[day];
+    else{
+      var cut=Date.now()-mins*60000;
+      need=days.filter(function(d){return d>=ymd(cut-86400000)&&d<=ymd(Date.now())});
+    }
+    return Promise.all(need.map(getDay)).then(function(data){
+      var items=[];
+      data.forEach(function(dd){
+        dd.clips.forEach(function(c){items.push({t:c.t,type:'clip',k:c.k,u:c.u})});
+        dd.calls.forEach(function(c){items.push({t:c.t,type:'call',n:c.n,c:c.c,d:c.d,s:c.s})});
+      });
+      items.sort(function(a,b){return a.t-b.t});
+      return items;
+    });
+  });
+}
+
+function render(items){
+  var list=$('list');
+  if(items.length>3000) items=items.slice(items.length-3000);
+  rows=items;
+  if(!items.length){list.innerHTML='<div class="empty">nothing recorded in this period yet</div>';return}
+  var html='';
+  items.forEach(function(it,i){
+    if(it.type==='call'){
+      var tag=it.d==='MISSED'?'📵 MISSED':(it.d==='OUT'?'📞 OUT':'📞 '+esc(it.d));
+      html+='<div class="row call" data-i="'+i+'"><span class="tm">'+fmtT(it.t)+'</span><span class="k">'+tag+'</span><span class="tx">'+(it.c?esc(it.c)+' — ':'')+esc(it.n)+' · '+it.s+'s</span><span class="p">▶ from here</span></div>';
+    }else{
+      html+='<div class="row clip'+(it.k==='call'?' c':'')+'" data-i="'+i+'"><span class="tm">'+fmtT(it.t)+'</span><span class="k">'+(it.k==='call'?'📞 CALL AUDIO':'🎙 audio')+'</span><span class="tx">'+fmtD(it.t)+'</span><span class="p">▶</span></div>';
+    }
+  });
+  list.innerHTML=html;
+  list.querySelectorAll('.row').forEach(function(el){el.onclick=function(){onRow(+el.dataset.i)}});
+}
+
+function onRow(i){
+  var it=rows[i];
+  if(!it) return;
+  var idx=i;
+  if(it.type==='call'){
+    idx=-1;
+    for(var j=i;j<rows.length;j++){ if(rows[j].type==='clip'&&rows[j].t>=it.t-2000){idx=j;break} }
+    if(idx<0){ for(var j2=i;j2>=0;j2--){ if(rows[j2].type==='clip'){idx=j2;break} } }
+  }
+  if(idx<0) return;
+  while(idx<rows.length&&rows[idx].type!=='clip') idx++;
+  if(idx>=rows.length) return;
+  playingIdx=idx; autoNext=true; playIdx();
+}
+
+function playIdx(){
+  if(playingIdx<0||playingIdx>=rows.length) return;
+  var r=rows[playingIdx];
+  if(r.type!=='clip') return;
+  var au=$('au');
+  au.src=r.u;
+  au.play().catch(function(){});
+  $('now').textContent='▶ '+fmtD(r.t)+' '+fmtT(r.t)+' · '+(r.k==='call'?'CALL AUDIO':'audio');
+  document.querySelectorAll('.row.playing').forEach(function(e){e.classList.remove('playing')});
+  var el=document.querySelector('.row[data-i="'+playingIdx+'"]');
+  if(el){el.classList.add('playing'); try{el.scrollIntoView({block:'nearest'})}catch(e){}}
+}
+
+$('au').addEventListener('ended',function(){
+  if(!autoNext) return;
+  var j=playingIdx+1;
+  while(j<rows.length&&rows[j].type!=='clip') j++;
+  if(j<rows.length){playingIdx=j;playIdx()}
+});
+$('au').addEventListener('error',function(){
+  if(!autoNext) return;
+  var j=playingIdx+1;
+  while(j<rows.length&&rows[j].type!=='clip') j++;
+  if(j<rows.length){playingIdx=j;playIdx()}
+});
+
+var cur={m:180,day:null};
+function refresh(){
+  return loadWindow(cur.m,cur.day).then(function(items){
+    render(items);
+    $('info').textContent=items.length+' entries';
+  }).catch(function(){$('info').textContent='load failed'});
+}
+function setChip(m){
+  document.querySelectorAll('.chip').forEach(function(c){c.classList.toggle('on',+c.dataset.m===m)});
+}
+document.querySelectorAll('.chip').forEach(function(c){
+  c.onclick=function(){cur={m:+c.dataset.m,day:null};setChip(cur.m);$('daysel').value='';refresh()};
+});
+$('daysel').onchange=function(){
+  if(this.value){cur={m:0,day:this.value};setChip(-1);refresh()}
+  else{cur={m:180,day:null};setChip(180);refresh()}
+};
+getDays().then(function(days){
+  var sel=$('daysel');
+  days.forEach(function(d){
+    var o=document.createElement('option'); o.value=d; o.textContent='📅 '+d; sel.appendChild(o);
+  });
+});
+refresh();
+setInterval(function(){
+  if($('live').style.display!=='none') return;
+  if(!$('au').paused) return;
+  if($('daysel').value && cur.day) refresh();
+  else if(cur.m) getDays().then(function(){refresh()});
+}, 45000);
+
+$('tabA').onclick=function(){$('arc').style.display='';$('live').style.display='none';$('tabA').classList.add('on');$('tabL').classList.remove('on');$('lau').pause()};
+$('tabL').onclick=function(){$('arc').style.display='none';$('live').style.display='';$('tabL').classList.add('on');$('tabA').classList.remove('on');$('au').pause()};
+
+var es=null, q=[], playing=false, startTs=0;
+var lau=$('lau'), sEl=$('s'), lstEl=$('lst');
+function setSt(t){sEl.textContent=t;lstEl.className=(es?'on':'')}
+function nextLive(){
+  if(playing) return;
+  if(!q.length){setSt(es?'live… waiting for audio':'idle');return}
+  playing=true; lau.src=q.shift();
+  var p=lau.play();
+  if(p&&p.catch) p.catch(function(){setSt('tap ▶ on the player')});
+}
+lau.addEventListener('ended',function(){playing=false;nextLive()});
+lau.addEventListener('error',function(){playing=false;nextLive()});
+function pub(msg){
+  fetch('https://ntfy.sh/'+CMD+'/publish?message='+encodeURIComponent(msg),{mode:'no-cors'}).catch(function(){});
+}
+$('go').onclick=function(){
+  startTs=Math.floor(Date.now()/1000)-1;
+  q=[]; playing=false;
+  pub('live 600');
+  if(es) es.close();
+  es=new EventSource('https://ntfy.sh/'+TOPIC+'/sse?since='+startTs);
+  es.onopen=function(){setSt('live… connected, starting')};
+  es.onmessage=function(e){
+    try{
+      var m=JSON.parse(e.data);
+      if(m.event!=='message') return;
+      if((m.time||0)<startTs) return;
+      var t=(m.title||'');
+      if(t.indexOf('LIVE')<0) return;
+      var u=m.attachment&&m.attachment.url;
+      if(!u) return;
+      q.push(u);
+      setSt(playing?('live… playing, '+q.length+' queued'):'live…');
+      nextLive();
+    }catch(err){}
+  };
+  es.onerror=function(){setSt('live… reconnecting')};
+};
+$('stop').onclick=function(){
+  pub('stop');
+  if(es){es.close();es=null}
+  setSt('stopped');
+};
+if(location.hash==='#live'){ setTimeout(function(){$('tabL').click()},50) }
+</script>
+</body>
+</html>
