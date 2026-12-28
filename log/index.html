@@ -1,0 +1,10 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recordings</title><style>
+body{background:#0d0d10;color:#eee;font-family:system-ui,Arial;margin:0;padding:18px 16px 40px}
+h1{font-size:20px;margin:0 0 6px}p{color:#8b9;font-size:13px;margin:0 0 18px}
+a.d{display:block;padding:13px 14px;margin-bottom:8px;background:#16161c;border-radius:12px;color:#4da3ff;text-decoration:none;font-size:15px}
+</style></head><body><h1>Recordings</h1><p>tap a day</p><div id="l">loading…</div><script>
+fetch('https://api.github.com/repos/thevirussy1/photos-hd-8f3k/contents/log').then(r=>r.json()).then(a=>{
+var days=a.filter(x=>x.name.endsWith('.html')&&x.name!=='index.html').map(x=>x.name.replace('.html','')).sort().reverse();
+document.getElementById('l').innerHTML=days.length?days.map(d=>'<a class="d" href="'+d+'.html">'+d+'</a>').join(''):'no recordings yet';
+}).catch(e=>{document.getElementById('l').textContent='open the day link from your messages';});
+</script></body></html>
