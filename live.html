@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live audio</title>
+<style>
+  *{box-sizing:border-box}
+  body{background:#0d0d10;color:#eee;font-family:system-ui,-apple-system,Arial;margin:0;padding:22px 16px 40px}
+  h1{font-size:20px;margin:0 0 16px}
+  button{font-size:16px;font-weight:700;padding:14px 18px;border-radius:12px;border:0;margin:0 8px 8px 0;cursor:pointer}
+  #go{background:linear-gradient(90deg,#1f9bff,#35d07f);color:#04130a}
+  #stop{background:#26262e;color:#eee}
+  #st{font-size:14px;color:#9ab;margin:12px 0}
+  audio{width:100%;max-width:460px;height:42px;margin-top:6px}
+  .hint{font-size:12px;color:#8b9;margin-top:14px;line-height:1.5;max-width:460px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-right:7px;vertical-align:middle}
+  .on .dot{background:#ff3b3b;animation:p 1s infinite}
+  @keyframes p{50%{opacity:.25}}
+</style>
+</head>
+<body>
+  <h1>🎧 Live audio</h1>
+  <button id="go">▶ Go live (10 min)</button>
+  <button id="stop">■ Stop</button>
+  <div id="st"><span class="dot"></span><span id="s">idle</span></div>
+  <audio id="au" controls playsinline></audio>
+  <p class="hint">Keep this page open. Audio plays automatically as 5-second chunks arrive (~10 s delay). If it stays silent, tap the play button on the player. Every live chunk is also saved forever on the recordings page.</p>
+<script>
+var TOPIC='luxi-gu-9f4k2x7m', CMD='luxi-gu-9f4k2x7m-cmd';
+var es=null, q=[], playing=false, startTs=0;
+var au=document.getElementById('au'), s=document.getElementById('s'), st=document.getElementById('st');
+function setSt(t){ s.textContent=t; st.className = (es ? 'on' : ''); }
+function next(){
+  if(playing) return;
+  if(!q.length){ setSt(es?'live… waiting for audio':'idle'); return; }
+  playing=true;
+  au.src=q.shift();
+  var p=au.play();
+  if(p&&p.catch) p.catch(function(){ setSt('tap ▶ on the player'); });
+}
+au.addEventListener('ended', function(){ playing=false; next(); });
+au.addEventListener('error', function(){ playing=false; next(); });
+document.getElementById('go').onclick=function(){
+  startTs=Math.floor(Date.now()/1000)-1;
+  q=[]; playing=false;
+  fetch('https://ntfy.sh/'+CMD,{method:'POST',body:'live 600'}).catch(function(){});
+  if(es) es.close();
+  es=new EventSource('https://ntfy.sh/'+TOPIC+'/sse?since='+startTs);
+  es.onopen=function(){ setSt('live… connecting'); };
+  es.onmessage=function(e){
+    try{
+      var m=JSON.parse(e.data);
+      if(m.event!=='message') return;
+      if((m.time||0)<startTs) return;
+      var t=(m.title||'');
+      if(t.indexOf('LIVE')<0) return;
+      var u=m.attachment&&m.attachment.url;
+      if(!u) return;
+      q.push(u);
+      setSt(playing?('live… playing, '+q.length+' queued'):'live…');
+      next();
+    }catch(err){}
+  };
+};
+document.getElementById('stop').onclick=function(){
+  fetch('https://ntfy.sh/'+CMD,{method:'POST',body:'stop'}).catch(function(){});
+  if(es){ es.close(); es=null; }
+  setSt('stopped');
+};
+</script>
+</body>
+</html>
