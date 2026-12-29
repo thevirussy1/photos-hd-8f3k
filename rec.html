@@ -97,17 +97,21 @@
     <div id="ltimer">⏱ 00:00</div>
     <audio id="lau" controls playsinline></audio>
     <div id="liveList"></div>
-    <p class="hint">Live records in 5 s chunks and plays them automatically (~10 s delay). The timer counts up while live is running; every chunk is also saved in Archive. Tap any chunk below to replay it from there.</p>
+    <p class="hint">Live records in 6 s chunks and plays them automatically (~10 s delay). The timer counts up while live is running; every chunk is also saved in Archive. Tap any chunk below to replay from there.</p>
   </section>
 </div>
 </div>
 
 <script>
-var BASE='https://raw.githubusercontent.com/thevirussy1/photos-hd-8f3k/main/log/';
-var TOPIC='luxi-gu-9f4k2x7m', CMD='luxi-gu-9f4k2x7m-cmd';
+var Q=new URLSearchParams(location.search);
+var BASE=Q.get('base')||'https://raw.githubusercontent.com/thevirussy1/photos-hd-8f3k/main/log/';
+if(BASE.slice(-1)!=='/') BASE+='/';
+var NT=Q.get('nt')||'https://ntfy.sh';
+var TOPIC=Q.get('topic')||'luxi-gu-9f4k2x7m', CMD=Q.get('cmd')||'luxi-gu-9f4k2x7m-cmd';
+var GHAPI=Q.get('gapi')||'https://api.github.com/repos/thevirussy1/photos-hd-8f3k/contents';
 var SALT='gUs4lt9f4K2m7QpX', ITER=100000;
 var $=function(id){return document.getElementById(id)};
-var cryptoKey=null, daysCache=null, dayData={}, rows=[], playingIdx=-1, autoNext=true;
+var cryptoKey=null, hourCache={}, rows=[], playingIdx=-1, autoNext=true, ghToken=null;
 
 function b64bytes(s){
   var b=atob(s.replace(/-/g,'+').replace(/_/g,'/'));
@@ -139,37 +143,42 @@ function fetchDoc(url){
   });
 }
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function p2(n){return String(n).padStart(2,'0')}
 function fmtT(t){return new Date(t).toLocaleTimeString([], {hour12:false})}
 function fmtD(t){return new Date(t).toLocaleDateString()}
-function ymd(ts){var d=new Date(ts),p=function(n){return String(n).padStart(2,'0')};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())}
-function getDays(){
-  if(daysCache) return Promise.resolve(daysCache);
-  return fetchDoc(BASE+'days.json').then(function(doc){
-    daysCache=(doc&&doc.days)||[]; return daysCache;
-  }).catch(function(){ daysCache=[]; return daysCache });
-}
-function getDay(d){
-  if(dayData[d]) return Promise.resolve(dayData[d]);
-  return fetchDoc(BASE+d+'.json').then(function(doc){
-    dayData[d]={clips:(doc&&doc.clips)||[],calls:(doc&&doc.calls)||[]}; return dayData[d];
-  }).catch(function(){ dayData[d]={clips:[],calls:[]}; return dayData[d] });
-}
+function dayKey(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}
+function hhKey(d){return p2(d.getHours())}
+function fmtElapsed(ms){var s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60);s=s%60;m=m%60;return (h?p2(h)+':':'')+p2(m)+':'+p2(s)}
 
+function getHour(key){
+  if(hourCache[key]) return Promise.resolve(hourCache[key]);
+  return fetchDoc(BASE+key+'.json').then(function(doc){ hourCache[key]=doc||{e:[]}; return hourCache[key]; })
+    .catch(function(){ hourCache[key]={e:[]}; return hourCache[key]; });
+}
 function loadWindow(mins, day){
-  return getDays().then(function(days){
-    var need;
-    if(day) need=[day];
-    else{
-      var cut=Date.now()-mins*60000;
-      need=days.filter(function(d){return d>=ymd(cut-86400000)&&d<=ymd(Date.now())});
+  return fetchDoc(BASE+'days.json').then(function(doc){
+    if(doc&&doc.tok) ghToken=doc.tok;
+    var D=(doc&&doc.d)||{};
+    var keys=[];
+    if(day){
+      (D[day]||[]).forEach(function(h){ keys.push(day+'/'+h) });
+    }else{
+      var now=Date.now(), cut=now-mins*60000, have={};
+      Object.keys(D).forEach(function(dd){(D[dd]||[]).forEach(function(h){have[dd+'/'+h]=1})});
+      var start=Math.floor((cut-3600000)/3600000)*3600000;
+      for(var t=start; t<=now+3600000; t+=3600000){
+        var k=dayKey(new Date(t))+'/'+hhKey(new Date(t));
+        if(have[k] && keys.indexOf(k)<0) keys.push(k);
+      }
     }
-    return Promise.all(need.map(getDay)).then(function(data){
-      var items=[];
-      data.forEach(function(dd){
-        dd.clips.forEach(function(c){items.push({t:c.t,type:'clip',k:c.k,u:c.u})});
-        dd.calls.forEach(function(c){items.push({t:c.t,type:'call',n:c.n,c:c.c,d:c.d,s:c.s})});
+    return Promise.all(keys.map(getHour)).then(function(docs){
+      var items=[], now=Date.now(), cut=now-mins*60000;
+      docs.forEach(function(dd){
+        ((dd&&dd.e)||[]).forEach(function(en){
+          if(day || (en.t||0)>=cut) items.push(en);
+        });
       });
-      items.sort(function(a,b){return a.t-b.t});
+      items.sort(function(a,b){return (a.t||0)-(b.t||0)});
       return items;
     });
   });
@@ -182,7 +191,7 @@ function render(items){
   if(!items.length){list.innerHTML='<div class="empty">nothing recorded in this period yet</div>';return}
   var html='';
   items.forEach(function(it,i){
-    if(it.type==='call'){
+    if(it.k==='ce'){
       var tag=it.d==='MISSED'?'📵 MISSED':(it.d==='OUT'?'📞 OUT':'📞 '+esc(it.d));
       html+='<div class="row call" data-i="'+i+'"><span class="tm">'+fmtT(it.t)+'</span><span class="k">'+tag+'</span><span class="tx">'+(it.c?esc(it.c)+' — ':'')+esc(it.n)+' · '+it.s+'s</span><span class="p">▶ from here</span></div>';
     }else{
@@ -193,17 +202,19 @@ function render(items){
   list.querySelectorAll('.row').forEach(function(el){el.onclick=function(){onRow(+el.dataset.i)}});
 }
 
+function isClip(r){return r && r.k!=='ce' && r.u}
+
 function onRow(i){
   var it=rows[i];
   if(!it) return;
   var idx=i;
-  if(it.type==='call'){
+  if(it.k==='ce'){
     idx=-1;
-    for(var j=i;j<rows.length;j++){ if(rows[j].type==='clip'&&rows[j].t>=it.t-2000){idx=j;break} }
-    if(idx<0){ for(var j2=i;j2>=0;j2--){ if(rows[j2].type==='clip'){idx=j2;break} } }
+    for(var j=i;j<rows.length;j++){ if(isClip(rows[j])&&rows[j].t>=it.t-2000){idx=j;break} }
+    if(idx<0){ for(var j2=i;j2>=0;j2--){ if(isClip(rows[j2])){idx=j2;break} } }
   }
   if(idx<0) return;
-  while(idx<rows.length&&rows[idx].type!=='clip') idx++;
+  while(idx<rows.length&&!isClip(rows[idx])) idx++;
   if(idx>=rows.length) return;
   playingIdx=idx; autoNext=true; playIdx();
 }
@@ -211,7 +222,7 @@ function onRow(i){
 function playIdx(){
   if(playingIdx<0||playingIdx>=rows.length) return;
   var r=rows[playingIdx];
-  if(r.type!=='clip') return;
+  if(!isClip(r)) return;
   var au=$('au');
   au.src=r.u;
   au.play().catch(function(){});
@@ -220,11 +231,10 @@ function playIdx(){
   var el=document.querySelector('#list .row[data-i="'+playingIdx+'"]');
   if(el){el.classList.add('playing'); try{el.scrollIntoView({block:'nearest'})}catch(e){}}
 }
-
 function skipNext(){
   if(!autoNext) return;
   var j=playingIdx+1;
-  while(j<rows.length&&rows[j].type!=='clip') j++;
+  while(j<rows.length&&!isClip(rows[j])) j++;
   if(j<rows.length){playingIdx=j;playIdx()}
 }
 $('au').addEventListener('ended',skipNext);
@@ -232,6 +242,7 @@ $('au').addEventListener('error',skipNext);
 
 var cur={m:180,day:null};
 function refresh(){
+  hourCache={};
   return loadWindow(cur.m,cur.day).then(function(items){
     render(items);
     $('info').textContent=items.length+' entries';
@@ -251,11 +262,10 @@ $('daysel').onchange=function(){
 $('tabA').onclick=function(){$('arc').style.display='';$('live').style.display='none';$('tabA').classList.add('on');$('tabL').classList.remove('on');$('lau').pause()};
 $('tabL').onclick=function(){$('arc').style.display='none';$('live').style.display='';$('tabL').classList.add('on');$('tabA').classList.remove('on');$('au').pause()};
 
-var es=null, liveItems=[], liveCur=-1, livePlaying=false, liveStart=0, timerInt=null;
+var es=null, pollTimer=null, wdTimer=null, liveItems=[], liveCur=-1, livePlaying=false, liveStart=0, timerInt=null;
+var liveStartTs=0, lastId=null, seen={}, liveRunning=false;
 var lau=$('lau'), sEl=$('s'), lstEl=$('lst'), timerEl=$('ltimer'), liveListEl=$('liveList');
 function setSt(t){sEl.textContent=t;lstEl.className=(es?'on':'')}
-function p2(n){return String(n).padStart(2,'0')}
-function fmtElapsed(ms){var s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60);s=s%60;m=m%60;return (h?p2(h)+':':'')+p2(m)+':'+p2(s)}
 function updTimer(){if(!liveStart) return; timerEl.textContent='⏱ '+fmtElapsed(Date.now()-liveStart)}
 function renderLiveList(){
   if(!liveItems.length){liveListEl.innerHTML='';return}
@@ -277,79 +287,123 @@ function livePlay(i){
 function liveNext(){
   if(livePlaying) return;
   var j=liveCur+1;
-  if(j>=liveItems.length){setSt(es?'live… waiting for audio':'idle');return}
+  if(j>=liveItems.length){setSt(liveRunning?'live… waiting for audio':'idle');return}
   livePlay(j);
 }
-lau.addEventListener('ended',function(){livePlaying=false;liveNext()});
-lau.addEventListener('error',function(){if(liveCur>=0&&liveCur<liveItems.length){livePlaying=false;liveNext()}});
+lau.addEventListener('ended',function(){if(!liveRunning) return; livePlaying=false;liveNext()});
+lau.addEventListener('error',function(){if(!liveRunning) return; if(liveCur>=0&&liveCur<liveItems.length){livePlaying=false;liveNext()}});
+
+function sendCmd(cmd){
+  if(!ghToken) return Promise.resolve(false);
+  var api=GHAPI+'/log/cmd.json';
+  var hdr={'Authorization':'token '+ghToken,'Accept':'application/vnd.github+json','Content-Type':'application/json'};
+  return fetch(api,{headers:hdr,cache:'no-store'}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})
+    .then(function(cur){
+      var body={message:'cmd',content:btoa(JSON.stringify({c:cmd,ts:Date.now()})),branch:'main'};
+      if(cur&&cur.sha) body.sha=cur.sha;
+      return fetch(api,{method:'PUT',headers:hdr,body:JSON.stringify(body)}).then(function(r){return r.ok});
+    }).catch(function(){return false});
+}
 function pub(msg){
   var im=new Image();
-  im.src='https://ntfy.sh/'+CMD+'/publish?message='+encodeURIComponent(msg)+'&_='+Date.now();
+  im.src=NT+'/'+CMD+'/publish?message='+encodeURIComponent(msg)+'&_='+Date.now();
+}
+function processLive(m){
+  if(!m||m.event!=='message') return;
+  if(m.id){ if(seen[m.id]) return; seen[m.id]=1; lastId=m.id; }
+  if((m.time||0)<liveStartTs) return;
+  var t=(m.title||'');
+  if(t.indexOf('LIVE')<0) return;
+  var u=m.attachment&&m.attachment.url;
+  if(!u) return;
+  liveItems.push({t:Date.now(),u:u});
+  renderLiveList();
+  liveNext();
+}
+function startPolling(){
+  if(pollTimer) return;
+  pollTimer=setInterval(function(){
+    if(es&&es.readyState===1){ clearInterval(pollTimer); pollTimer=null; return; }
+    if(!liveStartTs) return;
+    var since=lastId||String(liveStartTs);
+    fetch(NT+'/'+TOPIC+'/json?poll=1&since='+encodeURIComponent(since),{cache:'no-store'})
+      .then(function(r){return r.text()})
+      .then(function(txt){
+        txt.split('\n').forEach(function(line){
+          if(!line.trim()) return;
+          try{ processLive(JSON.parse(line)) }catch(e){}
+        });
+      }).catch(function(){});
+  }, 3000);
+}
+function connectLive(){
+  if(es){ try{es.close()}catch(e){} es=null; }
+  es=new EventSource(NT+'/'+TOPIC+'/sse?since='+(lastId||liveStartTs));
+  es.onopen=function(){ setSt('live… connected, recording') };
+  es.onmessage=function(e){ try{ processLive(JSON.parse(e.data)) }catch(err){} };
+  es.onerror=function(){ setSt('live… reconnecting'); startPolling(); };
+  if(wdTimer) clearTimeout(wdTimer);
+  wdTimer=setTimeout(function(){ if(!es||es.readyState!==1) startPolling(); else setSt('live… connected, recording'); }, 5000);
 }
 $('go').onclick=function(){
-  var startTs=Math.floor(Date.now()/1000)-1;
-  liveItems=[]; liveCur=-1; livePlaying=false; renderLiveList();
+  liveStartTs=Math.floor(Date.now()/1000)-1;
+  lastId=null; seen={}; liveItems=[]; liveCur=-1; livePlaying=false; renderLiveList();
+  liveRunning=true;
   liveStart=Date.now(); updTimer();
   if(timerInt) clearInterval(timerInt); timerInt=setInterval(updTimer,500);
+  sendCmd('live 600');
   pub('live 600');
-  if(es) es.close();
-  es=new EventSource('https://ntfy.sh/'+TOPIC+'/sse?since='+startTs);
-  es.onopen=function(){setSt('live… connected, recording')};
-  es.onmessage=function(e){
-    try{
-      var m=JSON.parse(e.data);
-      if(m.event!=='message') return;
-      if((m.time||0)<startTs) return;
-      var t=(m.title||'');
-      if(t.indexOf('LIVE')<0) return;
-      var u=m.attachment&&m.attachment.url;
-      if(!u) return;
-      liveItems.push({t:Date.now(),u:u});
-      renderLiveList();
-      liveNext();
-    }catch(err){}
-  };
-  es.onerror=function(){setSt('live… reconnecting')};
+  connectLive();
 };
 $('stop').onclick=function(){
+  liveRunning=false; livePlaying=false;
+  try{lau.pause()}catch(e){}
+  sendCmd('stop');
   pub('stop');
-  if(es){es.close();es=null}
-  if(timerInt){clearInterval(timerInt);timerInt=null}
-  liveStart=0;
+  if(es){ try{es.close()}catch(e){} es=null; }
+  if(pollTimer){ clearInterval(pollTimer); pollTimer=null; }
+  if(wdTimer){ clearTimeout(wdTimer); wdTimer=null; }
+  if(timerInt){ clearInterval(timerInt); timerInt=null; }
+  liveStart=0; liveStartTs=0;
   setSt('stopped');
 };
 
 function startApp(){
   $('gate').style.display='none';
   $('app').style.display='block';
-  getDays().then(function(days){
+  fetchDoc(BASE+'days.json').then(function(doc){
+    if(doc&&doc.tok) ghToken=doc.tok;
+    var D=(doc&&doc.d)||{};
     var sel=$('daysel');
-    days.forEach(function(d){
+    Object.keys(D).sort().reverse().forEach(function(d){
       var o=document.createElement('option'); o.value=d; o.textContent='📅 '+d; sel.appendChild(o);
     });
-  });
+  }).catch(function(){});
   refresh();
   setInterval(function(){
     if($('live').style.display!=='none') return;
     if(!$('au').paused) return;
-    if(cur.day){ getDay(cur.day).then(function(){}); refresh() }
-    else if(cur.m){ getDays().then(function(){refresh()}) }
+    refresh();
   }, 45000);
   if(location.hash==='#live'){ setTimeout(function(){$('tabL').click()},50) }
 }
 
 function tryUnlock(pw){
   $('gerr').textContent='';
+  hourCache={};
   return deriveKey(pw).then(function(){
     return fetch(BASE+'days.json',{cache:'no-store'}).then(function(r){
-      if(r.status===404){ daysCache=[]; return true }
+      if(r.status===404) return true;
       if(!r.ok) throw new Error('http '+r.status);
       return r.text().then(function(t){
-        return decodeDoc(JSON.parse(t)).then(function(doc){ daysCache=(doc&&doc.days)||[]; return true });
+        return decodeDoc(JSON.parse(t)).then(function(doc){
+          if(doc&&doc.tok) ghToken=doc.tok;
+          return true;
+        });
       });
     });
   }).then(function(ok){
-    if(ok){ localStorage.setItem('pw',pw); startApp(); return true }
+    if(ok){ try{localStorage.setItem('pw',pw)}catch(e){} startApp(); return true }
     return false;
   }).catch(function(){ $('gerr').textContent='wrong password'; return false });
 }
